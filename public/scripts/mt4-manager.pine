@@ -1,0 +1,541 @@
+//@version=6
+indicator("MT4 Indicator Manager", shorttitle="MT4 Manager", overlay=true, behind_chart=true, max_bars_back=5000, max_lines_count=500, max_labels_count=100, max_boxes_count=500, max_polylines_count=10)
+
+// ───────────── DISPLAY ─────────────
+gDisp = "Display"
+wantMA  = input.bool(true,  "MAs & Bands", group=gDisp, inline="d1")
+wantHTF = input.bool(false, "PO3 Candles", group=gDisp, inline="d1")
+isFR    = input.bool(true,  "Fisher + RSI", group=gDisp, inline="d1")
+sesOn   = input.bool(true,  "Sessions", group=gDisp, inline="d2")
+
+gH = "PO3 candles"
+unit     = input.string("Hours", "Timeframe", options=["Minutes", "Hours", "Days", "Weeks"], group=gH, inline="tf")
+num      = input.int(1, "", minval=1, maxval=1440, group=gH, inline="tf", tooltip="Unit + number: Hours 3 = H3, Days 2 = D2, Minutes 7 = M7. Must be a whole multiple of the chart timeframe.")
+nCandles = input.int(5, "Candles", minval=1, maxval=50, group=gH, inline="cd")
+hDist    = input.int(10, "Distance", minval=0, maxval=150, group=gH, inline="cd")
+
+gS = "Snapshot"
+snapMode     = input.string("Off", "Snapshot", options=["Off", "Time"], group=gS, inline="sn")
+snapTime     = input.time(timestamp("1 Dec 2026 00:00 +0000"), "", group=gS, inline="sn")
+showSnapLine = input.bool(false, "Line", group=gS, inline="sm")
+
+mode = input.string("T1", "Template", options=["T1", "T2", "T3", "T4", "All"], group="Template", tooltip="T1 = EMA 10/50/144/169 + TMA bands.\nT2 = EMA 10 + SMA 33/60/200/400.\nT3 = EMA 10, EMA 50, SMA 33 + TMA bands.\nT4 = EMA 21 + EMA 8.\nAll = T1 + T2 + T3 + T4.")
+
+gF = "PO3 lines - forming candle"
+fOon = input.bool(true,  "Open", group=gF, inline="f1")
+fOc  = input.color(#9E9E9E, "", group=gF, inline="f1")
+fOs  = input.string("Dotted", "", options=["Solid", "Dashed", "Dotted"], group=gF, inline="f1")
+fHon = input.bool(false, "High", group=gF, inline="f2")
+fHc  = input.color(#EF5350, "", group=gF, inline="f2")
+fHs  = input.string("Dotted", "", options=["Solid", "Dashed", "Dotted"], group=gF, inline="f2")
+fLon = input.bool(false, "Low ", group=gF, inline="f3")
+fLc  = input.color(#26A69A, "", group=gF, inline="f3")
+fLs  = input.string("Dotted", "", options=["Solid", "Dashed", "Dotted"], group=gF, inline="f3")
+
+gP = "PO3 lines - previous candle"
+pOon = input.bool(false, "Open ", group=gP, inline="p1")
+pOc  = input.color(#42A5F5, "", group=gP, inline="p1")
+pOs  = input.string("Dotted", "", options=["Solid", "Dashed", "Dotted"], group=gP, inline="p1")
+pHon = input.bool(true,  "High ", group=gP, inline="p2")
+pHc  = input.color(#EF5350, "", group=gP, inline="p2")
+pHs  = input.string("Dotted", "", options=["Solid", "Dashed", "Dotted"], group=gP, inline="p2")
+pLon = input.bool(true,  "Low  ", group=gP, inline="p3")
+pLc  = input.color(#26A69A, "", group=gP, inline="p3")
+pLs  = input.string("Dotted", "", options=["Solid", "Dashed", "Dotted"], group=gP, inline="p3")
+pCon = input.bool(false, "Close", group=gP, inline="p4")
+pCc  = input.color(#FFB300, "", group=gP, inline="p4")
+pCs  = input.string("Dotted", "", options=["Solid", "Dashed", "Dotted"], group=gP, inline="p4")
+
+gHS = "PO3 style"
+hWid = input.int(4, "Candle width", minval=2, maxval=16, step=2, group=gHS, inline="w")
+hGap = input.int(2, "Gap", minval=0, maxval=10, group=gHS, inline="w")
+lnW  = input.int(1, "Line width", minval=1, maxval=5, group=gHS, inline="w2")
+hUp  = input.color(#2E7D32, "Bull / Bear", group=gHS, inline="hc")
+hDn  = input.color(#263238, "", group=gHS, inline="hc")
+
+gM = "MA lengths"
+l10  = input.int(10,  "EMA", minval=1, group=gM, inline="m1")
+l50  = input.int(50,  "", minval=1, group=gM, inline="m1")
+l144 = input.int(144, "EMA", minval=1, group=gM, inline="m2")
+l169 = input.int(169, "", minval=1, group=gM, inline="m2")
+l33  = input.int(33,  "SMA", minval=1, group=gM, inline="m3")
+l60  = input.int(60,  "", minval=1, group=gM, inline="m3")
+l200 = input.int(200, "SMA", minval=1, group=gM, inline="m4")
+l400 = input.int(400, "", minval=1, group=gM, inline="m4")
+l21  = input.int(21,  "EMA", minval=1, group=gM, inline="m5")
+l8   = input.int(8,   "", minval=1, group=gM, inline="m5")
+
+gT5 = "Fisher + RSI"
+fisherPeriod = input.int(10, "Fisher period", minval=2, group=gT5, inline="t1")
+rsiPeriod    = input.int(5, "RSI period", minval=2, group=gT5, inline="t1")
+showSig      = input.bool(true, "Signal line", group=gT5, inline="t2")
+stripH       = input.float(0.25, "Strip height", minval=0.05, maxval=1.0, step=0.05, group=gT5, inline="t2", tooltip="Strip height as a fraction of the price range of the last Range bars. Raise = taller.")
+stripGap     = input.float(0.25, "Gap", minval=0.0, maxval=3.0, step=0.05, group=gT5, inline="t6", tooltip="Distance between the lowest candle and the strip. 0 = touching, higher = farther.")
+stripBars    = input.int(200, "Range bars", minval=20, maxval=1000, step=20, group=gT5, inline="t6", tooltip="The strip sits under the lowest candle of the last N bars. Raise it if the strip touches older candles after you zoom out. Lower = closer.")
+frBars       = input.int(1500, "Bars drawn", minval=100, maxval=5000, step=100, group=gT5, inline="t4", tooltip="Lower = faster loading.")
+showDivider  = input.bool(true, "MT4 pane divider", group=gT5, inline="t4")
+anchorOn     = input.bool(true, "Anchor scale", group=gT5, inline="t5", tooltip="Adds an invisible point at the bottom of the strip so TradingView auto-scale keeps the whole strip in view. Turn off if the candles get too squeezed.")
+rsiCol       = input.color(#000000, "RSI dotted", group=gT5, inline="t3", tooltip="Use white on a dark chart.")
+fisCol       = input.color(#006400, "Fisher", group=gT5, inline="t3")
+
+gR2 = "Fisher+RSI extras (optional)"
+fishOn  = input.bool(true, "Fisher", group=gR2, inline="x0")
+rsi5On  = input.bool(true, "RSI dotted", group=gR2, inline="x0")
+rsi2On  = input.bool(false, "RSI 2 (25/75)", group=gR2, inline="x1")
+rsi2Per = input.int(14, "Period", minval=2, group=gR2, inline="x1")
+rsi2Col = input.color(color.rgb(0, 128, 0), "RSI 2 color", group=gR2, inline="x2")
+
+gSes = "Sessions"
+sesDays  = input.int(50, "Days", minval=1, maxval=100, group=gSes, inline="s0", tooltip="How many past days get boxes. Lower = faster loading.")
+sesZone  = input.string("Central (CST)", "Time zone", options=["Central (CST)", "New York"], group=gSes, tooltip="The session hours below are read in this time zone, not the chart time. Central (CST) gives the same boxes as your MT4.")
+sesShift = input.int(0, "Shift boxes (hours)", minval=-12, maxval=12, group=gSes, tooltip="1 = one hour later, -1 = one hour earlier. 0 = no change.")
+asiaOn   = input.bool(true, "Asia (gray)", group=gSes, inline="s1")
+asiaS    = input.session("1600-2300", "", group=gSes, inline="s1")
+asiaC    = input.color(#D3D3D3, "", group=gSes, inline="s1")
+eurOn    = input.bool(false, "Europe", group=gSes, inline="s2")
+eurS     = input.session("0300-1100", "", group=gSes, inline="s2")
+eurC     = input.color(#A9A9A9, "", group=gSes, inline="s2")
+usaOn    = input.bool(true, "New York (blue)", group=gSes, inline="s3")
+usaS     = input.session("0500-0900", "", group=gSes, inline="s3")
+usaC     = input.color(#87CEFA, "", group=gSes, inline="s3")
+sesTr    = input.int(5, "Transparency %", minval=0, maxval=95, step=5, group=gSes, tooltip="0 = solid like MT4. Higher = more see-through.")
+
+gB = "TMA bands"
+tMid = input.bool(false, "Center line", group=gB, inline="e0")
+cMid = input.color(#FFFFFF, "", group=gB, inline="e0")
+tB5  = input.bool(true, "Inner bands", group=gB, inline="e1")
+cB5  = input.color(#228B22, "", group=gB, inline="e1")
+m5   = input.float(5.0, "xATR", minval=0.1, step=0.5, group=gB, inline="e2")
+wB5  = input.int(1, "W", minval=1, maxval=5, group=gB, inline="e2")
+sB5  = input.string("Dotted", "", options=["Solid", "Dashed", "Dotted"], group=gB, inline="e2")
+tB7  = input.bool(true, "Outer bands", group=gB, inline="f1")
+cB7  = input.color(#228B22, "", group=gB, inline="f1")
+m7   = input.float(7.0, "xATR", minval=0.1, step=0.5, group=gB, inline="f2")
+wB7  = input.int(1, "W", minval=1, maxval=5, group=gB, inline="f2")
+sB7  = input.string("Dotted", "", options=["Solid", "Dashed", "Dotted"], group=gB, inline="f2")
+halfLen = input.int(100, "Half length", minval=1, maxval=120, group=gB, inline="h")
+atrPer  = input.int(500, "ATR period", minval=1, group=gB, inline="h")
+
+// ═════════════ LOGIC ═════════════
+a1 = wantMA and (mode == "T1" or mode == "All")
+a2 = wantMA and (mode == "T2" or mode == "All")
+a3 = wantMA and (mode == "T3" or mode == "All")
+a4 = wantMA and (mode == "T4" or mode == "All")
+
+var int lastHeavyBar = na
+
+numC = unit == "Minutes" ? math.min(num, 1440) : unit == "Hours" ? math.min(num, 24) : unit == "Days" ? math.min(num, 365) : math.min(num, 52)
+tf = unit == "Minutes" ? str.tostring(numC) : unit == "Hours" ? str.tostring(numC * 60) : unit == "Days" ? str.tostring(numC) + "D" : str.tostring(numC) + "W"
+tfLabel = (unit == "Minutes" ? "M" : unit == "Hours" ? "H" : unit == "Days" ? "D" : "W") + str.tostring(numC)
+
+chartSec = timeframe.in_seconds(timeframe.period)
+tfSec    = timeframe.in_seconds(tf)
+hValid   = chart.is_standard and tfSec >= chartSec and tfSec % chartSec == 0
+hMsg     = chart.is_standard ? "PO3: timeframe must be a whole multiple of the chart timeframe" : "PO3: needs a standard chart (not Heikin Ashi, Renko, Range...)"
+hTime    = wantHTF ? time(tf) : na
+newP     = hValid and not na(hTime) and (na(hTime[1]) or hTime != hTime[1])
+
+var float[] ao = array.new_float()
+var float[] ah = array.new_float()
+var float[] al = array.new_float()
+var float[] ac = array.new_float()
+var int[]   ai = array.new_int()
+
+if hValid and not na(hTime)
+    if newP
+        array.push(ao, open)
+        array.push(ah, high)
+        array.push(al, low)
+        array.push(ac, close)
+        array.push(ai, bar_index)
+    else if array.size(ao) > 0
+        int li = array.size(ao) - 1
+        array.set(ah, li, math.max(array.get(ah, li), high))
+        array.set(al, li, math.min(array.get(al, li), low))
+        array.set(ac, li, close)
+
+snapOn = snapMode == "Time"
+inView = snapOn ? time <= snapTime : true
+
+var int snapIdx = na
+if snapOn and inView
+    snapIdx := bar_index
+
+snapFound  = snapOn and not na(snapIdx)
+int sBars  = snapFound ? last_bar_index - snapIdx : 0
+edgeTooFar = snapFound and (sBars + 2 * halfLen > 4990)
+
+// strip: redrawn on every update (stays glued under the candles)
+bool calcNow = barstate.islast
+// band edge (heavy): redrawn once when a candle closes
+bool edgeNow = barstate.islastconfirmedhistory or (barstate.islast and (barstate.isconfirmed or snapOn))
+bool doHeavy = edgeNow and (na(lastHeavyBar) or bar_index != lastHeavyBar)
+
+var float snO = na
+var float snH = na
+var float snL = na
+var float snC = na
+var int   snN = 0
+
+if snapOn and inView and array.size(ao) > 0
+    int lj = array.size(ao) - 1
+    snN := lj + 1
+    snO := array.get(ao, lj)
+    snH := array.get(ah, lj)
+    snL := array.get(al, lj)
+    snC := array.get(ac, lj)
+
+getOpen(int i) =>
+    snapOn and i == snN - 1 ? snO : array.get(ao, i)
+getHigh(int i) =>
+    snapOn and i == snN - 1 ? snH : array.get(ah, i)
+getLow(int i) =>
+    snapOn and i == snN - 1 ? snL : array.get(al, i)
+getClose(int i) =>
+    snapOn and i == snN - 1 ? snC : array.get(ac, i)
+
+show10  = inView and (a1 or a2 or a3)
+show50  = inView and (a1 or a3)
+show144 = inView and a1
+show169 = inView and a1
+show33  = inView and (a2 or a3)
+show60  = inView and a2
+show200 = inView and a2
+show400 = inView and a2
+show21  = inView and a4
+show8   = inView and a4
+showMid = (a1 or a3) and tMid
+showB5  = (a1 or a3) and tB5
+showB7  = (a1 or a3) and tB7
+lB5 = sB5 == "Dashed" ? line.style_dashed : sB5 == "Dotted" ? line.style_dotted : line.style_solid
+lB7 = sB7 == "Dashed" ? line.style_dashed : sB7 == "Dotted" ? line.style_dotted : line.style_solid
+pB5 = sB5 == "Dashed" ? plot.linestyle_dashed : sB5 == "Dotted" ? plot.linestyle_dotted : plot.linestyle_solid
+pB7 = sB7 == "Dashed" ? plot.linestyle_dashed : sB7 == "Dotted" ? plot.linestyle_dotted : plot.linestyle_solid
+lnStyle(string s) =>
+    s == "Dashed" ? line.style_dashed : s == "Dotted" ? line.style_dotted : line.style_solid
+
+// ───────────── MOVING AVERAGES ─────────────
+e10   = ta.ema(hl2, l10)
+e50   = ta.ema(hl2, l50)
+e144  = ta.ema(hl2, l144)
+e169  = ta.ema(hl2, l169)
+sm33  = ta.sma(close, l33)
+sm60  = ta.sma(close, l60)
+sm200 = ta.sma(close, l200)
+sm400 = ta.sma(close, l400)
+e21   = ta.ema(hl2, l21)
+e8    = ta.ema(hl2, l8)
+plot(show10 ? e10 : na,    "T1/T2/T3: EMA 10",  color=#FFFFFF, linewidth=1)
+plot(show50 ? e50 : na,    "T1/T3: EMA 50",     color=#FFD700, linewidth=1)
+plot(show144 ? e144 : na,  "T1: EMA 144",       color=#9400D3, linewidth=2)
+plot(show169 ? e169 : na,  "T1: EMA 169",       color=#8B1A4A, linewidth=2)
+plot(show33 ? sm33 : na,   "T2/T3: SMA 33",     color=#008000, linewidth=1)
+plot(show60 ? sm60 : na,   "T2: SMA 60",        color=#0000FF, linewidth=1)
+plot(show200 ? sm200 : na, "T2: SMA 200",       color=#FFD700, linewidth=1)
+plot(show400 ? sm400 : na, "T2: SMA 400",       color=#FF0000, linewidth=1)
+plot(show21 ? e21 : na,    "T4: EMA 21",        color=#000000, linewidth=1)
+plot(show8 ? e8 : na,      "T4: EMA 8",         color=#00BCD4, linewidth=1)
+
+// ───────────── SESSIONS (time-zone date computed once per day, not once per bar) ─────────────
+sesTz = sesZone == "New York" ? "America/New_York" : "America/Chicago"
+bool sesLive = sesOn and timeframe.isintraday and time > timenow - sesDays * 86400000 and (snapMode != "Time" or time <= snapTime)
+var int sesYr = na
+var int sesMo = na
+var int sesDy = na
+var int sesDayEnd = na
+bool sesNewDay = false
+if sesLive and (na(sesDayEnd) or time >= sesDayEnd)
+    sesYr := year(time, sesTz)
+    sesMo := month(time, sesTz)
+    sesDy := dayofmonth(time, sesTz)
+    sesDayEnd := timestamp(sesTz, sesYr, sesMo, sesDy, 23, 59, 59) + 1000
+    sesNewDay := true
+
+sesBox(bool on, string sess, color col) =>
+    var box b = na
+    var int key = na
+    var float bHi = na
+    var float bLo = na
+    var int bS = na
+    var int bE = na
+    var int sHr = int(str.tonumber(str.substring(sess, 0, 2)))
+    var int sMn = int(str.tonumber(str.substring(sess, 2, 4)))
+    var int eHr = int(str.tonumber(str.substring(sess, 5, 7)))
+    var int eMn = int(str.tonumber(str.substring(sess, 7, 9)))
+    if on and sesLive
+        if sesNewDay or na(bS)
+            bS := timestamp(sesTz, sesYr, sesMo, sesDy, sHr, sMn)
+            bE := timestamp(sesTz, sesYr, sesMo, sesDy, eHr, eMn)
+            if bE <= bS
+                bE += 86400000
+        int tS = bS + sesShift * 3600000
+        int tE = bE + sesShift * 3600000
+        if time < tS
+            tS -= 86400000
+            tE -= 86400000
+        else if time >= tS + 86400000
+            tS += 86400000
+            tE += 86400000
+        if time >= tS and time <= tE
+            if na(key) or key != tS
+                key := tS
+                bHi := high
+                bLo := low
+                b := box.new(tS, high, tE, low, xloc=xloc.bar_time, border_color=color.new(col, 100), bgcolor=color.new(col, sesTr))
+            else
+                if high > bHi
+                    bHi := high
+                    box.set_top(b, bHi)
+                if low < bLo
+                    bLo := low
+                    box.set_bottom(b, bLo)
+    b
+sesBox(sesOn and asiaOn, asiaS, asiaC)
+sesBox(sesOn and eurOn, eurS, eurC)
+sesBox(sesOn and usaOn, usaS, usaC)
+
+// ───────────── FISHER + RSI (strip sits under the recent candles) ─────────────
+float fMax = ta.highest(hl2, fisherPeriod)
+float fMin = ta.lowest(hl2, fisherPeriod)
+var float rawNorm   = 0.0
+var float fisherVal = 0.0
+float fpos = fMax != fMin ? 2.0 * ((hl2 - fMin) / (fMax - fMin) - 0.5) : 0.0
+rawNorm := 0.33 * fpos + 0.67 * rawNorm
+float fcl = math.max(-0.999, math.min(0.999, rawNorm))
+fisherVal := 0.5 * math.log((1.0 + fcl) / (1.0 - fcl)) + 0.5 * fisherVal
+float fisherSig  = nz(fisherVal[1])
+float rsiMapped  = ((ta.rsi(close, rsiPeriod) - 50.0) / 50.0) * 3.8
+float rsi2Mapped = ((ta.rsi(close, rsi2Per) - 50.0) / 50.0) * 3.8
+
+// fixed range: high / low of the last N bars (no dependency on the visible chart range)
+float rHi = ta.highest(high, stripBars)
+float rLo = ta.lowest(low, stripBars)
+
+// invisible anchor: keeps the whole strip inside the auto-scale
+plot(isFR and anchorOn ? rLo - (rHi - rLo) * stripH * (2.2 + stripGap) : na, "Strip scale anchor", color=color.new(color.black, 100), display=display.pane)
+
+var polyline pR  = na
+var polyline pR2 = na
+var polyline pF  = na
+var polyline pS  = na
+var line gDiv = na
+var line g90  = na
+var line g50  = na
+var line g10  = na
+var line g25  = na
+var line g75  = na
+
+if calcNow
+    polyline.delete(pR)
+    polyline.delete(pR2)
+    polyline.delete(pF)
+    polyline.delete(pS)
+    line.delete(gDiv)
+    line.delete(g90)
+    line.delete(g50)
+    line.delete(g10)
+    line.delete(g25)
+    line.delete(g75)
+    if isFR
+        float stH = (rHi - rLo) * stripH
+        float stC = rLo - stH * (1.1 + stripGap)
+        float sc  = stH / 3.8
+        int n = math.max(math.min(bar_index - 30, frBars), 1)
+        color grid = color.new(chart.fg_color, 40)
+        if showDivider
+            gDiv := line.new(bar_index - n, stC + 4.15 * sc, bar_index, stC + 4.15 * sc, color=color.new(#FFFFFF, 25), width=2)
+        if fishOn or rsi5On
+            g90 := line.new(bar_index - n, stC + 3.04 * sc, bar_index, stC + 3.04 * sc, color=grid, width=1)
+            g50 := line.new(bar_index - n, stC, bar_index, stC, color=grid, width=1)
+            g10 := line.new(bar_index - n, stC - 3.04 * sc, bar_index, stC - 3.04 * sc, color=grid, width=1)
+        if rsi2On
+            g75 := line.new(bar_index - n, stC + 1.9 * sc, bar_index, stC + 1.9 * sc, color=grid, width=1, style=line.style_dashed)
+            g25 := line.new(bar_index - n, stC - 1.9 * sc, bar_index, stC - 1.9 * sc, color=grid, width=1, style=line.style_dashed)
+        array<chart.point> ptsR  = array.new<chart.point>()
+        array<chart.point> ptsR2 = array.new<chart.point>()
+        array<chart.point> ptsF  = array.new<chart.point>()
+        array<chart.point> ptsS  = array.new<chart.point>()
+        for i = n to 0
+            if rsi5On
+                float rv = rsiMapped[i]
+                if not na(rv)
+                    ptsR.push(chart.point.from_index(bar_index - i, stC + rv * sc))
+            if rsi2On
+                float r2 = rsi2Mapped[i]
+                if not na(r2)
+                    ptsR2.push(chart.point.from_index(bar_index - i, stC + r2 * sc))
+            if fishOn
+                float fv = fisherVal[i]
+                if not na(fv)
+                    ptsF.push(chart.point.from_index(bar_index - i, stC + fv * sc))
+                if showSig
+                    float sv = fisherSig[i]
+                    if not na(sv)
+                        ptsS.push(chart.point.from_index(bar_index - i, stC + sv * sc))
+        if rsi5On and ptsR.size() > 1
+            pR := polyline.new(ptsR, line_color=rsiCol, line_style=line.style_dotted, line_width=1)
+        if rsi2On and ptsR2.size() > 1
+            pR2 := polyline.new(ptsR2, line_color=rsi2Col, line_width=1)
+        if fishOn and showSig and ptsS.size() > 1
+            pS := polyline.new(ptsS, line_color=color.rgb(180, 180, 180), line_style=line.style_dotted, line_width=1)
+        if fishOn and ptsF.size() > 1
+            pF := polyline.new(ptsF, line_color=fisCol, line_width=2)
+
+// ───────────── TMA CENTERED BANDS ─────────────
+tmaL = ta.sma(ta.sma(hl2, halfLen + 1), halfLen + 1)
+atrN = ta.sma(ta.tr(true), atrPer)
+atrC = atrN[halfLen]
+plot(inView and showMid ? tmaL : na, "TMA Center", color=cMid, linewidth=1, linestyle=plot.linestyle_solid, offset=-halfLen)
+plot(inView and showB5 ? tmaL + m5 * atrC : na, "TMA +inner", color=cB5, linewidth=wB5, linestyle=pB5, offset=-halfLen)
+plot(inView and showB5 ? tmaL - m5 * atrC : na, "TMA -inner", color=cB5, linewidth=wB5, linestyle=pB5, offset=-halfLen)
+plot(inView and showB7 ? tmaL + m7 * atrC : na, "TMA +outer", color=cB7, linewidth=wB7, linestyle=pB7, offset=-halfLen)
+plot(inView and showB7 ? tmaL - m7 * atrC : na, "TMA -outer", color=cB7, linewidth=wB7, linestyle=pB7, offset=-halfLen)
+
+var edge = array.new_line()
+if doHeavy
+    int s = sBars
+    for ln in edge
+        line.delete(ln)
+    array.clear(edge)
+    if (showB5 or showB7 or showMid) and (not snapOn or snapFound) and not edgeTooFar and bar_index - s - 2 * halfLen >= 0
+        md = array.new_float(halfLen + 1, na)
+        u5 = array.new_float(halfLen + 1, na)
+        l5 = array.new_float(halfLen + 1, na)
+        u7 = array.new_float(halfLen + 1, na)
+        l7 = array.new_float(halfLen + 1, na)
+        int nSeg = math.ceil(halfLen / 5.0)
+        for jj = 0 to nSeg
+            int d = math.max(halfLen - jj * 5, 0)
+            float sv = 0.0
+            float sw = 0.0
+            for k = -halfLen to d
+                int o = d - k
+                if bar_index - s - o >= 0
+                    float w = halfLen + 1 - math.abs(k)
+                    sv += w * hl2[o + s]
+                    sw += w
+            float av = atrN[d + s]
+            if sw != 0 and not na(av)
+                float mid = sv / sw
+                array.set(md, d, mid)
+                array.set(u5, d, mid + m5 * av)
+                array.set(l5, d, mid - m5 * av)
+                array.set(u7, d, mid + m7 * av)
+                array.set(l7, d, mid - m7 * av)
+        for j = 0 to nSeg - 1
+            int d1 = halfLen - j * 5
+            int d2 = math.max(d1 - 5, 0)
+            if d1 > d2
+                int x1 = bar_index - s - d1
+                int x2 = bar_index - s - d2
+                if showMid
+                    float m1 = array.get(md, d1)
+                    float m2 = array.get(md, d2)
+                    if not na(m1) and not na(m2)
+                        array.push(edge, line.new(x1, m1, x2, m2, xloc=xloc.bar_index, color=cMid, style=line.style_dashed, width=1))
+                if showB5
+                    float p1 = array.get(u5, d1)
+                    float p2 = array.get(u5, d2)
+                    if not na(p1) and not na(p2)
+                        array.push(edge, line.new(x1, p1, x2, p2, xloc=xloc.bar_index, color=cB5, style=lB5, width=wB5))
+                    float q1 = array.get(l5, d1)
+                    float q2 = array.get(l5, d2)
+                    if not na(q1) and not na(q2)
+                        array.push(edge, line.new(x1, q1, x2, q2, xloc=xloc.bar_index, color=cB5, style=lB5, width=wB5))
+                if showB7
+                    float r1 = array.get(u7, d1)
+                    float r2 = array.get(u7, d2)
+                    if not na(r1) and not na(r2)
+                        array.push(edge, line.new(x1, r1, x2, r2, xloc=xloc.bar_index, color=cB7, style=lB7, width=wB7))
+                    float z1 = array.get(l7, d1)
+                    float z2 = array.get(l7, d2)
+                    if not na(z1) and not na(z2)
+                        array.push(edge, line.new(x1, z1, x2, z2, xloc=xloc.bar_index, color=cB7, style=lB7, width=wB7))
+
+// ───────────── PO3: DRAW ─────────────
+var hBox  = array.new<box>()
+var hLine = array.new<line>()
+var hLbl  = array.new<label>()
+drawLn(int xa, int xb, float y, color c, string stl) =>
+    array.push(hLine, line.new(xa, y, xb, y, xloc=xloc.bar_index, color=c, style=lnStyle(stl), width=lnW))
+
+if barstate.islast
+    for hb in hBox
+        box.delete(hb)
+    for hl in hLine
+        line.delete(hl)
+    for ht in hLbl
+        label.delete(ht)
+    array.clear(hBox)
+    array.clear(hLine)
+    array.clear(hLbl)
+    if wantHTF
+        if not hValid
+            array.push(hLbl, label.new(bar_index, high, hMsg, xloc=xloc.bar_index, style=label.style_label_down, color=color.new(color.red, 20), textcolor=color.white, size=size.small))
+        else
+            int n = snapOn ? snN : array.size(ao)
+            int anchor = snapOn ? snapIdx : bar_index
+            if n > 0 and not na(anchor)
+                int wE = hWid + hWid % 2
+                int maxFit = math.max(1, math.floor((490 - hDist) / (wE + hGap)))
+                int kk = math.min(math.min(nCandles, n), maxFit)
+                int base = anchor + hDist
+                float hiMax = na
+                for j = 0 to kk - 1
+                    int idx = n - kk + j
+                    float o_ = getOpen(idx)
+                    float h_ = getHigh(idx)
+                    float l_ = getLow(idx)
+                    float c_ = getClose(idx)
+                    bool up = c_ >= o_
+                    bool forming = j == kk - 1
+                    color col = up ? hUp : hDn
+                    int x0 = base + j * (wE + hGap)
+                    int x1 = x0 + wE
+                    int xm = x0 + math.floor(wE / 2)
+                    hiMax := na(hiMax) ? h_ : math.max(hiMax, h_)
+                    array.push(hLine, line.new(xm, h_, xm, l_, xloc=xloc.bar_index, color=col, width=1))
+                    array.push(hBox, box.new(x0, math.max(o_, c_), x1, math.min(o_, c_), xloc=xloc.bar_index, border_color=col, border_width=1, border_style=forming ? line.style_dashed : line.style_solid, bgcolor=forming ? color.new(col, 60) : col))
+                    if forming
+                        int sf = array.get(ai, idx)
+                        if fOon
+                            drawLn(sf, x1, o_, fOc, fOs)
+                        if fHon
+                            drawLn(sf, x1, h_, fHc, fHs)
+                        if fLon
+                            drawLn(sf, x1, l_, fLc, fLs)
+                        if idx > 0
+                            int ps = array.get(ai, idx - 1)
+                            if pOon
+                                drawLn(ps, x1, getOpen(idx - 1), pOc, pOs)
+                            if pHon
+                                drawLn(ps, x1, getHigh(idx - 1), pHc, pHs)
+                            if pLon
+                                drawLn(ps, x1, getLow(idx - 1), pLc, pLs)
+                            if pCon
+                                drawLn(ps, x1, getClose(idx - 1), pCc, pCs)
+                int xMid = base + math.floor((kk * (wE + hGap)) / 2)
+                array.push(hLbl, label.new(xMid, hiMax, tfLabel, xloc=xloc.bar_index, style=label.style_label_down, color=color.new(color.gray, 70), textcolor=chart.fg_color, size=size.small))
+
+// ───────────── SNAPSHOT LINE + NOTES ─────────────
+var line snapLine = na
+var label warnLbl = na
+if doHeavy
+    if not na(snapLine)
+        line.delete(snapLine)
+        snapLine := na
+    if not na(warnLbl)
+        label.delete(warnLbl)
+        warnLbl := na
+    if snapFound and showSnapLine and sBars <= 4990
+        snapLine := line.new(bar_index - sBars, low[sBars], bar_index - sBars, high[sBars], xloc=xloc.bar_index, extend=extend.both, color=color.gray, style=line.style_dotted, width=1)
+    string warn = na
+    if snapOn and not snapFound
+        warn := "Snapshot: time is before the loaded history. Scroll left to load more, or pick a later time."
+    else if edgeTooFar and (showB5 or showB7)
+        warn := "Snapshot: too far back for the band live edge on this timeframe (limit about 5000 bars). MAs and PO3 still show."
+    if not na(warn)
+        warnLbl := label.new(bar_index, high, warn, xloc=xloc.bar_index, style=label.style_label_down, color=color.new(color.red, 20), textcolor=color.white, size=size.small)
+
+if doHeavy
+    lastHeavyBar := bar_index
